@@ -3,6 +3,7 @@
 import re
 
 from extract.special_table_handlers import SpecialTableMatch
+from extract.vendors.ti.name_handlers import repair_ti_shared_prefix_names
 
 
 def ti_binding_group(group: str, label: str, header: str) -> str:
@@ -14,6 +15,12 @@ def ti_binding_group(group: str, label: str, header: str) -> str:
 
 
 def repair_ti_rows(title: str, headers: list[str], rows: list[list[str]]) -> list[list[str]]:
+    """先修复粘连球号，再还原与编号一一对应的 TI 共享前缀名称。"""
+    repaired = _repair_ti_ball_numbers(title, headers, rows)
+    return repair_ti_shared_prefix_names(headers, repaired)
+
+
+def _repair_ti_ball_numbers(title: str, headers: list[str], rows: list[list[str]]) -> list[list[str]]:
     """拆分编号列中紧邻且边界明确的 BGA 球号，不改动行数和其他字段。"""
     indexes = []
     for i, header in enumerate(headers):
