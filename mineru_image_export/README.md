@@ -33,6 +33,12 @@ python export_images.py -i /path/document.pdf -b pipeline -m auto --lang en \
 子进程日志直接显示在终端，失败时停止导出，不会回退读取旧结果。
 默认关闭额外图片内容分析，保留图片裁切、图注和章节提取。
 
+PDF 使用 `vlm-auto-engine` 或 `hybrid-auto-engine` 时，可在启动前设置
+`MINERU_VLLM_GPU_MEMORY_UTILIZATION`，例如 `export MINERU_VLLM_GPU_MEMORY_UTILIZATION=0.3`。
+该值会转换为 MinerU CLI 的 `--gpu-memory-utilization` 参数并写入解析日志。
+未设置时沿用 MinerU 默认值（当前机器为 `0.5`）；合法范围为 `0 < 值 <= 1`，
+非法值在启动解析前报错。纯 `pipeline` 后端及复用已有解析结果不使用此参数。
+
 只想复用已有解析结果时：
 
 ```bash
@@ -89,6 +95,7 @@ cd /root/autodl-tmp
 source MinerU/.venv/bin/activate
 export IMAGE_API_PORT=5004
 export IMAGE_API_WORKERS=1
+export MINERU_VLLM_GPU_MEMORY_UTILIZATION=0.3
 python image_export_api.py
 ```
 
@@ -126,6 +133,7 @@ ZIP 生成失败不会返回不完整结果；传输结束或断开连接后清�
 | `IMAGE_API_HOST` | `0.0.0.0` | 监听地址 |
 | `IMAGE_API_PORT` | `5004` | 监听端口 |
 | `IMAGE_API_WORKERS` | `1` | 本接口允许的并行解析数 |
+| `MINERU_VLLM_GPU_MEMORY_UTILIZATION` | 沿用 MinerU 默认值，当前为 `0.5` | 每个本地 vLLM 进程的显存预算比例，合法范围 `0 < 值 <= 1`；启动服务前设置，变更后重启 |
 | `IMAGE_API_TIMEOUT` | `3600` | 单次解析超时秒数 |
 | `IMAGE_API_QUEUE_TIMEOUT` | `300` | 排队超时秒数 |
 | `IMAGE_API_MAX_MB` | `200` | 请求体大小上限，包含 multipart 开销 |

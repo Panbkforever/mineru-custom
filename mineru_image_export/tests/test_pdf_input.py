@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -17,6 +18,11 @@ from pdf_input import parse_pdf
 
 class PDFInputTest(unittest.TestCase):
     def setUp(self):
+        # 隔离启动终端已有的显存配置，每个用例只验证自身指定的值。
+        env = patch.dict(os.environ, {})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("MINERU_VLLM_GPU_MEMORY_UTILIZATION", None)
         self.tmp = TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -50,6 +56,7 @@ class PDFInputTest(unittest.TestCase):
         self.assertEqual(command[command.index("-p") + 1], str(self.pdf.resolve()))
         self.assertEqual(command[command.index("-b") + 1], "hybrid-auto-engine")
         self.assertEqual(command[-2:], ["--image-analysis", "false"])
+        self.assertNotIn("--gpu-memory-utilization", command)
         result = json.loads(self.output.read_text())
         self.assertEqual(set(result[0]), {"image_path", "image_title", "section"})
         self.assertEqual(result[0]["section"], "2 Interface > 2.1 Pin Diagram")
@@ -64,6 +71,43 @@ class PDFInputTest(unittest.TestCase):
         self.assertEqual(command[command.index("-b") + 1], "pipeline")
         self.assertEqual(command[command.index("-m", 3) + 1], "ocr")
         self.assertEqual(command[command.index("--lang") + 1], "en")
+
+    def test_gpu_memory_environment_reaches_vlm_and_hybrid_cli(self):
+        for backend in ("vlm-auto-engine", "hybrid-auto-engine"):
+            for value in ("0.3", "0.4", "0.5", "1", " 0.35 "):
+                with self.subTest(backend=backend, value=value), \
+                     patch.dict(os.environ, {"MINERU_VLLM_GPU_MEMORY_UTILIZATION": value}), \
+                     patch("pdf_input.subprocess.run", side_effect=self.fake_mineru) as run:
+                    self.assertEqual(self.run_cli(["-b", backend, "--overwrite"]), 0)
+                    command = run.call_args.args[0]
+                    self.assertEqual(command[command.index("--gpu-memory-utilization") + 1], str(float(value)))
+                    self.assertEqual(command[-2:], ["--image-analysis", "false"])
+
+    def test_invalid_gpu_memory_stops_before_mineru_and_output_creation(self):
+        for value in ("", "0", "-0.1", "1.01", "nan", "inf", "-inf", "invalid"):
+            with self.subTest(value=value), \
+                 patch.dict(os.environ, {"MINERU_VLLM_GPU_MEMORY_UTILIZATION": value}), \
+                 patch("pdf_input.subprocess.run") as run:
+                self.assertEqual(self.run_cli(), 1)
+                run.assert_not_called()
+                self.assertFalse(self.parsed.exists())
+                self.assertFalse(self.output.exists())
+
+    def test_pipeline_ignores_vllm_memory_environment(self):
+        for value in ("0.3", "invalid"):
+            with self.subTest(value=value), \
+                 patch.dict(os.environ, {"MINERU_VLLM_GPU_MEMORY_UTILIZATION": value}), \
+                 patch("pdf_input.subprocess.run", side_effect=self.fake_mineru) as run:
+                self.assertEqual(self.run_cli(["-b", "pipeline", "--overwrite"]), 0)
+                self.assertNotIn("--gpu-memory-utilization", run.call_args.args[0])
+
+    def test_configured_memory_value_is_logged(self):
+        output = io.StringIO()
+        with patch.dict(os.environ, {"MINERU_VLLM_GPU_MEMORY_UTILIZATION": "0.3"}), \
+             patch("pdf_input.subprocess.run", side_effect=self.fake_mineru), \
+             contextlib.redirect_stdout(output):
+            parse_pdf(self.pdf, self.parsed)
+        self.assertIn("MinerU/vLLM GPU memory utilization: 0.3", output.getvalue())
 
     def test_existing_output_stops_before_parsing(self):
         self.output.parent.mkdir()
